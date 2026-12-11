@@ -1480,19 +1480,23 @@ function fireworks() {
 
   // ---- launch schedule: about 2.5× the old show, then a short grand finale ----
   const plan = [];
-  let t = 0.15;
+  let t = 0;
   while (t < 8.2) { plan.push(t); if (Math.random() < 0.3) plan.push(t + rnd(0.05, 0.2)); t += rnd(0.38, 0.62); }
   for (let i = 0; i < 9; i++) plan.push(8.9 + i * 0.13 + rnd(0, 0.08));     // finale
   plan.sort((a, b) => a - b);
   const finaleAt = 8.85;
   let next = 0;
 
+  let firstDone = false;
   function launch(time) {
     const finale = time >= finaleAt;
     const sx = W * rnd(0.12, 0.88), apexY = H * (finale ? rnd(0.12, 0.34) : rnd(0.14, 0.44));
-    const h = H + 10 - apexY, vy = -Math.sqrt(2 * G0 * h);
+    let h = H + 10 - apexY, vy = -Math.sqrt(2 * G0 * h), y0 = H + 10;
+    // M 2026-12-11: the very first rocket is already near the top of its climb when the window appears,
+    // so it bursts within about half a second. Same speed as the others, it just starts higher up.
+    if (!firstDone) { firstDone = true; const tl = 0.45; vy = -G0 * tl; y0 = apexY + 0.5 * G0 * tl * tl; }
     const styles = finale ? ['peony', 'chrys', 'willow', 'ring', 'glitter', 'willow'] : ['peony', 'peony', 'chrys', 'chrys', 'willow', 'ring', 'glitter'];
-    shells.push({ x: sx, y: H + 10, vx: rnd(-18, 18) * S, vy, style: pick(styles), col: pick(MAIN), col2: pick(MAIN), size: finale ? 1.15 : rnd(0.85, 1.1) });
+    shells.push({ x: sx, y: y0, vx: rnd(-18, 18) * S, vy, style: pick(styles), col: pick(MAIN), col2: pick(MAIN), size: finale ? 1.15 : rnd(0.85, 1.1) });
   }
 
   function P(o) { o.px = o.x; o.py = o.y; o.age = 0; parts.push(o); return o; }
