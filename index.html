@@ -1368,7 +1368,7 @@ function showMenu() {
   $('#menu').classList.add('show');
   drawMenu();
 }
-function hideMenu() { $('#menu').classList.remove('show'); }
+function hideMenu() { $('#menu').classList.remove('show'); if (fwRun) stopFW(); }
 function drawMenu() {
   const m = $('#menu'), W = innerWidth, H = innerHeight, ins = insets();
   const s = Math.min(H / 414, W / 896 * 1.15);
@@ -1407,6 +1407,27 @@ function drawMenu() {
       p.addEventListener('pointerdown', e => { e.preventDefault(); settings[key] = v; store.set('settings', settings); drawMenu(); });
     }
   }
+  // Hidden test (M 2026-12-11): a long press on the win/loss record plays the match-win fireworks over the menu.
+  // It only plays the show; nothing is counted.
+  const rec = left.querySelector('.mrec');
+  Object.assign(rec.style, { webkitUserSelect: 'none', userSelect: 'none', webkitTouchCallout: 'none' });
+  let lpTimer = 0;
+  rec.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    clearTimeout(lpTimer);
+    lpTimer = setTimeout(() => {
+      // dim the screen like the real end-of-match screen; a tap closes the test
+      const dim = el('div', '', document.body);
+      Object.assign(dim.style, { position: 'fixed', inset: 0, zIndex: 499, background: 'rgba(10,5,2,.72)' });
+      const c = $('#fw'); document.body.appendChild(c); c.style.zIndex = '500';
+      const close = () => { stopFW(); dim.remove(); };
+      dim.addEventListener('pointerdown', ev => { ev.preventDefault(); ev.stopPropagation(); close(); });
+      fireworks();
+      setTimeout(() => { if (dim.isConnected && !fwRun) dim.remove(); }, 16000);
+    }, 700);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) rec.addEventListener(ev, () => clearTimeout(lpTimer));
+  rec.addEventListener('contextmenu', e => e.preventDefault());
   // FR | EN switch in the top right corner of the card
   const lg = el('div', 'lang', card);
   Object.assign(lg.style, { top: 12 * s + 'px', right: 14 * s + 'px', gap: 3 * s + 'px' });
@@ -1449,7 +1470,7 @@ function matchEnd(w) {
     <div style="display:flex;gap:${14 * s}px;justify-content:center;margin-top:${16 * s}px">
       <div class="mbig" id="again" style="width:${150 * s}px;height:${42 * s}px;font-size:${15 * s}px">${T('again')}</div>
       <div class="mbig" id="tomenu" style="width:${150 * s}px;height:${42 * s}px;font-size:${15 * s}px">${T('menu')}</div></div></div>`;
-  m.appendChild($('#fw')); // fireworks on top of everything (they never catch taps)
+  m.appendChild($('#fw')); $('#fw').style.zIndex = ''; // fireworks on top of everything (they never catch taps)
   m.classList.add('show');
   if (happy) fireworks();
   $('#again').addEventListener('pointerdown', e => { e.preventDefault(); m.classList.remove('show'); stopFW(); settings = Object.assign(settings, { opp: G.opp, match: G.target }); newMatch(); });
