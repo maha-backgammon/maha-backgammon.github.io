@@ -92,15 +92,24 @@ function onMotion(e){
 }
 
 $('start').onclick = async () => {
+  // iPhone rule: the permission request must be the very first thing after the tap
+  let ask = null;
+  if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+    try { ask = DeviceMotionEvent.requestPermission(); } catch(e){ perm = 'error: ' + e.message; }
+  } else perm = 'not needed on this phone';
   try {
     audio = audio || new (window.AudioContext||window.webkitAudioContext)();
-    if (audio.state === 'suspended') await audio.resume();
+    audio.resume();
   } catch(e){}
-  try {
-    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
-      perm = await DeviceMotionEvent.requestPermission();
-    } else perm = 'not needed on this phone';
-  } catch(e){ perm = 'error: ' + e.message; }
+  if (ask) {
+    try { perm = await ask; } catch(e){ perm = 'error: ' + e.message; }
+  }
+  if (perm === 'denied') {
+    say('Motion was refused. See Diagnostics for how to reset it.');
+    perm = 'denied: close Safari tab, then Settings > Apps > Safari > Clear History and Website Data, and try again';
+    return;
+  }
+  if (String(perm).startsWith('error')) { say('Tap Start sensors again.'); return; }
   window.addEventListener('devicemotion', onMotion);
   try { wake = await navigator.wakeLock.request('screen'); } catch(e){ wake = null; }
   $('start').textContent = 'Sensors on';
