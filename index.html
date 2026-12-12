@@ -68,10 +68,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:#1a0f08 url(data:image
 .die i{position:absolute;width:21%;height:21%;border-radius:50%;background:radial-gradient(circle at 40% 35%,#3a3a3a,#000 70%);transform:translate(-50%,-50%)}
 .die.used i{background:#1e1e1e}
 #roll{z-index:30}
-#banner{position:absolute;z-index:40;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(28,14,6,.86);color:#fbe8c2;border:1px solid rgba(245,197,66,.55);
+#banner,#banner2{position:absolute;z-index:40;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(28,14,6,.86);color:#fbe8c2;border:1px solid rgba(245,197,66,.55);
   border-radius:12px;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .2s;white-space:nowrap}
-#banner.show{opacity:1;pointer-events:auto}
-#banner b{color:#ffd65a}
+#banner.show,#banner2.show{opacity:1;pointer-events:auto}
+#banner b,#banner2 b{color:#ffd65a}
 .big{font-size:1.7em;line-height:1;vertical-align:-.1em}
 .lang{position:absolute;display:flex;z-index:2}
 .lang div{display:flex;align-items:center;justify-content:center;font-weight:700;color:#f3e2c2;background:linear-gradient(#6b3a1c,#4a230f);cursor:pointer}
@@ -628,9 +628,12 @@ function drawStatic() {
   for (let P = 1; P <= 24; P++) hl[P] = $('#hl-' + P);
   hl.o0 = $('#hl-o0'); hl.o1 = $('#hl-o1');
   // banner + roll button
-  const ban = el('div', '', b); ban.id = 'banner';
-  Object.assign(ban.style, { fontSize: TXT.banner * L.s + 'px', padding: `${9 * L.s}px ${16 * L.s}px`, lineHeight: 1.35 });
-  ban.addEventListener('pointerdown', e => { e.stopPropagation(); if (bannerSkip) bannerSkip(); });
+  for (const id of ['banner', 'banner2']) {
+    const ban = el('div', '', b); ban.id = id;
+    if (id === 'banner2') ban.className = 'bn2';
+    Object.assign(ban.style, { fontSize: TXT.banner * L.s + 'px', padding: `${9 * L.s}px ${16 * L.s}px`, lineHeight: 1.35 });
+    ban.addEventListener('pointerdown', e => { e.stopPropagation(); if (bannerSkip) bannerSkip(); });
+  }
   const rb = el('div', 'btn', b); rb.id = 'roll'; rb.textContent = T('roll');
   const rw = 76 * L.s, rh = 32 * L.s;
   Object.assign(rb.style, { width: rw + 'px', height: rh + 'px', left: rightHalfCenter() - rw / 2 + 'px', top: L.iy + L.half - rh / 2 + 'px', fontSize: TXT.btn * L.s + 'px', display: 'none' });
@@ -638,20 +641,34 @@ function drawStatic() {
   b.addEventListener('pointerdown', onBoardTap);
 }
 
+// Across-the-table mode (M 2026-12-12): two players on a tablet, sitting face to face with the
+// tablet flat between them. Player 2's information, Roll button and turn messages face Player 2;
+// shared messages are shown twice; Undo and Menu turn sideways; no Hint button.
+function across() { return !!(G && G.opp === '2p' && Math.min(innerWidth, innerHeight) >= 600); }
 function drawPanels() {
   const pl = $('#pl'), pr = $('#pr'), s = L.s;
   for (const [p, x] of [[pl, L.x0], [pr, L.x1 - L.panel]]) Object.assign(p.style, { left: x + 'px', top: L.y0 + 'px', width: L.panel + 'px', height: L.bh + 'px' });
   pl.innerHTML = ''; pr.innerHTML = '';
   const bw = L.panel - 18 * s, bh = 34 * s, cy = L.bh / 2;
+  const ac = across();
   [[T('hint'), -50, onHint, 'bHint'], [T('undo'), 0, onUndo, 'bUndo'], [T('menu'), 50, () => showMenu(), 'bMenu']].forEach(([t, dy, fn, id]) => {
     const b = el('div', 'btn', pl); b.id = id; b.textContent = t;
     Object.assign(b.style, { width: bw + 'px', height: bh + 'px', left: 9 * s + 'px', top: cy + dy * s - bh / 2 + 'px', fontSize: TXT.btn * s + 'px' });
+    if (ac) { // long sideways buttons, readable from both sides of the table
+      const len = 120 * s, th = 40 * s, ccy = cy + (id === 'bUndo' ? -72 : 72) * s;
+      Object.assign(b.style, { width: len + 'px', height: th + 'px', left: L.panel / 2 - len / 2 + 'px', top: ccy - th / 2 + 'px', transform: 'rotate(-90deg)' });
+      if (id === 'bHint') b.style.display = 'none';
+    }
     b.addEventListener('pointerdown', e => { e.preventDefault(); fn(); });
   });
   const top = el('div', 'pinfo', pr), bot = el('div', 'pinfo', pr), mid = el('div', 'minfo', pr);
   top.id = 'info1'; bot.id = 'info0'; mid.id = 'minfo';
   top.style.top = 26 * s + 'px'; bot.style.bottom = 50 * s + 'px';
   mid.style.top = L.bh / 2 - TXT.match * s * 0.7 + 'px'; mid.style.fontSize = TXT.match * s + 'px';
+  if (ac) { // Player 2's block is an upside-down copy of Player 1's; "Match to N" turns sideways
+    top.style.top = ''; top.style.bottom = ''; top.style.top = 50 * s + 'px'; top.style.transform = 'rotate(180deg)';
+    mid.style.transform = 'rotate(-90deg)'; mid.style.whiteSpace = 'nowrap';
+  }
   updatePanels();
 }
 function canUndo() {
@@ -925,16 +942,26 @@ function markUsedDice() {
 
 // ---------- banner ----------
 let bannerSkip = null;
-function banner(html, ms) {
-  const b = $('#banner'); b.innerHTML = html; b.classList.add('show');
+// who: 0 or 1 = the message is for that player (faces them across the table), 'both' = shown to each player
+function banner(html, ms, who) {
+  const b = $('#banner'), b2 = $('#banner2'); b.innerHTML = html;
+  b.style.top = '50%'; b.style.transform = '';
+  if (across()) {
+    if (who === undefined) who = G.turn;
+    if (who === 'both') {
+      b.style.top = '72%'; b2.innerHTML = html; b2.style.top = '28%'; b2.style.transform = 'translate(-50%,-50%) rotate(180deg)';
+      b2.classList.add('show');
+    } else if (who === 1) b.style.transform = 'translate(-50%,-50%) rotate(180deg)';
+  }
+  b.classList.add('show');
   return new Promise(res => {
     let done = false;
-    const fin = () => { if (done) return; done = true; bannerSkip = null; b.classList.remove('show'); res(); };
+    const fin = () => { if (done) return; done = true; bannerSkip = null; b.classList.remove('show'); b2.classList.remove('show'); res(); };
     bannerSkip = fin;
     if (ms) setTimeout(fin, ms);
   });
 }
-function hideBanner() { if (bannerSkip) bannerSkip(); $('#banner').classList.remove('show'); }
+function hideBanner() { if (bannerSkip) bannerSkip(); $('#banner').classList.remove('show'); const b2 = $('#banner2'); if (b2) b2.classList.remove('show'); }
 
 // ---------- notation ----------
 function notation(seq) {
@@ -1202,12 +1229,12 @@ async function startGame() {
     a = 1 + (Math.random() * 6 | 0); b = 1 + (Math.random() * 6 | 0);
     await rollAnim([a, b]);
     if (tk !== token) return;
-    if (a === b) { await banner(T('tie', a), 1100); if (tk !== token) return; }
+    if (a === b) { await banner(T('tie', a), 1100, 'both'); if (tk !== token) return; }
   } while (a === b);
   const nm = names();
   const first = a > b ? 0 : 1;
   tallyRoll(first, [a, b]);
-  await banner(T('first', first, nm[first]), 3000);
+  await banner(T('first', first, nm[first]), 3000, 'both');
   if (tk !== token) return;
   G.turn = first; hurryK = 1;
   // first mover uses both opening dice; show the mover's die first
@@ -1269,7 +1296,7 @@ async function endTurn() {
   if (G.opp === 'cpu') G.lastHuman = null;
   G.phase = 'roll'; showDice(null); showRoll(); updatePanels(); saveGame();
 }
-function showRoll() { $('#roll').style.display = 'flex'; }
+function showRoll() { const r = $('#roll'); r.style.display = 'flex'; r.style.transform = across() && G.turn === 1 ? 'rotate(180deg)' : ''; }
 function hideRoll() { const r = $('#roll'); if (r) r.style.display = 'none'; }
 // dice tally for the end-of-match screen: doubles rolled and total pips rolled, per side
 function tallyRoll(p, d) {
@@ -1302,12 +1329,12 @@ async function gameOver(res) {
   const matchOver = G.score[w] >= G.target;
   if (matchOver) {
     store.del('game');
-    await banner(`${who}${what} · <b>+${pts}</b>`, 1600);
+    await banner(`${who}${what} · <b>+${pts}</b>`, 1600, 'both');
     if (tk !== token) return;
     return matchEnd(w);
   }
   saveGame();
-  await banner(`${who}${what} · <b>+${pts}</b><br>${T('score')} ${nm[0]} <b class="big">${G.score[0]}</b> · ${nm[1]} <b class="big">${G.score[1]}</b>`, 2200);
+  await banner(`${who}${what} · <b>+${pts}</b><br>${T('score')} ${nm[0]} <b class="big">${G.score[0]}</b> · ${nm[1]} <b class="big">${G.score[1]}</b>`, 2200, 'both');
   if (tk !== token) return;
   startGame();
 }
@@ -1470,6 +1497,8 @@ function matchEnd(w) {
     <div style="display:flex;gap:${14 * s}px;justify-content:center;margin-top:${16 * s}px">
       <div class="mbig" id="again" style="width:${150 * s}px;height:${42 * s}px;font-size:${15 * s}px">${T('again')}</div>
       <div class="mbig" id="tomenu" style="width:${150 * s}px;height:${42 * s}px;font-size:${15 * s}px">${T('menu')}</div></div></div>`;
+  // across the table (2 players on a tablet): the end-of-match window faces the winner
+  if (across() && w === 1) m.querySelector('.box').style.transform = 'translate(-50%,-50%) rotate(180deg)';
   m.appendChild($('#fw')); $('#fw').style.zIndex = ''; // fireworks on top of everything (they never catch taps)
   m.classList.add('show');
   if (happy) fireworks();
@@ -1645,7 +1674,7 @@ if (location.hash === '#iphone') { const r = document.documentElement.style; r.s
 L = computeLayout();
 applyLang();
 showMenu();
-window.__bg = { setup(board, turn, dice) { token++; G.board = board; G.turn = turn; G.over = false; buildCheckers(); return beginMove(dice, token); }, net, get L() { return L; }, colLeft, get G() { return G; }, get busy() { return busy; }, doHumanMove, remaining, optionsFrom, selectAt, newMatch, onRoll, onUndo, onHint, resume, showMenu, settings, store, BG };
+window.__bg = { layoutAll, banner, showRoll, setup(board, turn, dice) { token++; G.board = board; G.turn = turn; G.over = false; buildCheckers(); return beginMove(dice, token); }, net, get L() { return L; }, colLeft, get G() { return G; }, get busy() { return busy; }, doHumanMove, remaining, optionsFrom, selectAt, newMatch, onRoll, onUndo, onHint, resume, showMenu, settings, store, BG };
 }
 </script>
 </body>
