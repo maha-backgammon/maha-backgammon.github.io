@@ -487,7 +487,7 @@ const STR = {
     youWin: 'You win', cpuWins: 'Computer wins', pWins: name => name + ' wins',
     gammon: 'a gammon', backgammon: 'a backgammon', score: 'Score:',
     mYou: 'YOU WIN THE MATCH!', mCpu: 'COMPUTER WINS THE MATCH', mP: NAME => NAME + ' WINS!',
-    doubles: 'Doubles:', pipsRolled: 'Total pips rolled:', again: 'PLAY AGAIN',
+    doubles: 'Doubles:', pipsRolled: 'Total pips rolled:', again: 'PLAY AGAIN', rematch: 'REMATCH',
     turn: 'Turn your phone sideways to play', tapLand: 'or tap here to switch to landscape'
   },
   fr: {
@@ -509,7 +509,7 @@ const STR = {
     youWin: 'Vous gagnez', cpuWins: 'L’ordinateur gagne', pWins: name => name + ' gagne',
     gammon: 'un gammon', backgammon: 'un backgammon', score: 'Pointage :',
     mYou: 'VOUS GAGNEZ LE MATCH!', mCpu: 'L’ORDINATEUR GAGNE LE MATCH', mP: NAME => NAME + ' GAGNE!',
-    doubles: 'Doubles :', pipsRolled: 'Total des dés :', again: 'REJOUER',
+    doubles: 'Doubles :', pipsRolled: 'Total des dés :', again: 'REJOUER', rematch: 'REVANCHE',
     turn: 'Tournez votre téléphone à l’horizontale pour jouer', tapLand: 'ou touchez ici pour passer à l’horizontale'
   }
 };
@@ -682,9 +682,11 @@ function canUndo() {
   if (G.phase === 'move' && !isCpu(G.turn) && !busy && G.played.length) return true;
   // the last human turn can still be taken back while the computer plays (or before the other player rolls)
   const lh = G.lastHuman;
-  if (!lh || lh.player === G.turn) return false;
-  if (isCpu(G.turn)) return true;
-  return G.opp !== 'cpu' && G.phase === 'roll';
+  if (!lh) return false;
+  if (isCpu(G.turn)) return lh.player !== G.turn;        // while the computer plays
+  if (G.phase !== 'roll') return false;
+  if (G.opp === 'cpu') return lh.player === G.turn;     // v1.4: after the computer's turn, until the player taps Roll
+  return lh.player !== G.turn;                          // 2 players: until the other player taps Roll
 }
 function updatePanels() {
   if (!G) return;
@@ -1000,8 +1002,10 @@ function optionsFrom(i) {
       path = path.concat([s[j]]);
       const dl = locOf(p, s[j].to);
       const prev = opts.get(dl);
-      // prefer fewer steps, then no hit on the way, then smaller die (bear-off)
-      const score = q => q.length * 100 + q.slice(0, -1).filter(m => m.hit).length * 10 + q[0].die / 10;
+      // prefer fewer steps; for a move using both dice, the order the dice are shown (left die first) when that's legal;
+      // for a single step (bear-off with either die), the smaller die
+      const first = unusedDice()[0];
+      const score = q => q.length * 100 + (q.length > 1 ? (q[0].die === first ? 0 : 10) : q[0].die / 10);
       if (!prev || score(path) < score(prev)) opts.set(dl, path.slice());
     }
   }
@@ -1161,6 +1165,7 @@ async function onUndo() {
     token++; busy = false; hideBanner(); hideRoll();
     const lh = G.lastHuman;
     if (isCpu(G.turn) && G.cpuDice) G.reuseDice = G.cpuDice;
+    else if (G.opp === 'cpu' && G.lastCpuDice) G.reuseDice = G.lastCpuDice; // computer replays the same dice
     G.turn = lh.player; G.turnStart = BG.clone(lh.turnStart); G.dice = lh.dice.slice(); G.seqs = lh.seqs;
     G.played = lh.played.slice(); G.phase = 'move'; G.lastHuman = null;
     showDice(G.dice);
@@ -1215,12 +1220,12 @@ function onHint() {
 }
 
 // ---------- turn flow ----------
-function newMatch() {
+function newMatch(replay) {
   token++;
   const c = settings.color;
   G = { opp: settings.opp, target: settings.match, home: settings.home, colors: [c, c === 'w' ? 'b' : 'w'],
     score: [0, 0], board: BG.startBoard(), turn: 0, dice: null, played: [], seqs: [], phase: 'opening', over: false, crawford: false,
-    tally: { dbl: [0, 0], pips: [0, 0] } };
+    tally: { dbl: [0, 0], pips: [0, 0] }, replay: replay || null };
   layoutAll();
   startGame();
 }
@@ -1231,8 +1236,11 @@ async function startGame() {
   await sleep(350);
   if (tk !== token) return;
   let a, b;
+  const op = G.replay && G.replay.open; // rematch: the opening dice swapped (no tie possible)
+  if (G.replay) G.replay.open = null;
   do {
-    a = 1 + (Math.random() * 6 | 0); b = 1 + (Math.random() * 6 | 0);
+    if (op) { a = op[0]; b = op[1]; }
+    else { a = 1 + (Math.random() * 6 | 0); b = 1 + (Math.random() * 6 | 0); }
     await rollAnim([a, b]);
     if (tk !== token) return;
     if (a === b) { await banner(T('tie', a), 1100, 'both'); if (tk !== token) return; }
@@ -1240,6 +1248,7 @@ async function startGame() {
   const nm = names();
   const first = a > b ? 0 : 1;
   tallyRoll(first, [a, b]);
+  G.rec = { open: [a, b], rolls: [[], []] }; // a, b = Player 1's and the other side's opening die
   await banner(T('first', first, nm[first]), 3000, 'both');
   if (tk !== token) return;
   G.turn = first; hurryK = 1;
@@ -1282,8 +1291,10 @@ async function endTurn() {
   clearHL(); sel = null;
   const res = BG.gameResult(G.board);
   if (res) return gameOver(res);
+  const cpuJust = isCpu(G.turn) ? G.cpuDice : null; // the computer's dice, kept so an Undo replays them
   if (!isCpu(G.turn) && G.played.length) G.lastHuman = { player: G.turn, turnStart: BG.clone(G.turnStart), dice: G.dice.slice(), seqs: G.seqs, played: G.played.slice() };
-  else G.lastHuman = null;
+  else if (!isCpu(G.turn)) G.lastHuman = null;   // v1.4: after the computer's turn, the player's last turn can still be undone
+  G.lastCpuDice = cpuJust;
   G.turn = 1 - G.turn; hurryK = 1;
   G.dice = null; G.played = []; G.phase = 'switch'; G.cpuDice = null;
   updatePanels();
@@ -1291,7 +1302,7 @@ async function endTurn() {
   if (tk !== token) return;
   if (isCpu(G.turn)) {
     G.phase = 'cpuroll'; saveGame();
-    const d = G.reuseDice || [1 + (Math.random() * 6 | 0), 1 + (Math.random() * 6 | 0)];
+    const d = G.reuseDice || nextRoll(G.turn);
     if (!G.reuseDice) tallyRoll(G.turn, d); // the same dice replayed after an Undo are not counted twice
     G.reuseDice = null; G.cpuDice = d.slice();
     updatePanels();
@@ -1299,22 +1310,29 @@ async function endTurn() {
     if (tk !== token) return;
     return beginMove(d, tk);
   }
-  if (G.opp === 'cpu') G.lastHuman = null;
   G.phase = 'roll'; showDice(null); showRoll(); updatePanels(); saveGame();
 }
 function showRoll() { const r = $('#roll'); r.style.display = 'flex'; r.style.transform = across() && G.turn === 1 ? 'rotate(180deg)' : ''; }
 function hideRoll() { const r = $('#roll'); if (r) r.style.display = 'none'; }
 // dice tally for the end-of-match screen: doubles rolled and total pips rolled, per side
+// v1.4 rematch: every turn's roll is recorded per side; a rematch hands each side the other side's rolls
+function nextRoll(p) {
+  const q = G.replay && G.replay.q[p];
+  const d = q && q.length ? q.shift() : [1 + (Math.random() * 6 | 0), 1 + (Math.random() * 6 | 0)];
+  if (!G.rec) G.rec = { open: null, rolls: [[], []] };
+  G.rec.rolls[p].push(d.slice());
+  return d;
+}
 function tallyRoll(p, d) {
   if (!G.tally) G.tally = { dbl: [0, 0], pips: [0, 0] };
   if (d[0] === d[1]) { G.tally.dbl[p]++; G.tally.pips[p] += 4 * d[0]; } else G.tally.pips[p] += d[0] + d[1];
 }
 async function onRoll() {
   if (!G || G.phase !== 'roll' || busy) return;
-  G.lastHuman = null;
+  G.lastHuman = null; G.lastCpuDice = null;
   const tk = token;
   G.phase = 'rolling'; hideRoll(); hurryK = 1;
-  const d = [1 + (Math.random() * 6 | 0), 1 + (Math.random() * 6 | 0)];
+  const d = nextRoll(G.turn);
   tallyRoll(G.turn, d);
   await rollAnim(d);
   if (tk !== token) return;
@@ -1349,14 +1367,14 @@ async function gameOver(res) {
 function saveGame() {
   if (!G || G.over && G.score.some(s => s >= G.target)) return;
   store.set('game', { opp: G.opp, target: G.target, home: G.home, colors: G.colors, score: G.score, turn: G.turn,
-    board: G.phase === 'move' ? G.turnStart : G.board, dice: G.dice, played: G.played, phase: G.phase, over: G.over, tally: G.tally });
+    board: G.phase === 'move' ? G.turnStart : G.board, dice: G.dice, played: G.played, phase: G.phase, over: G.over, tally: G.tally, rec: G.rec, replay: G.replay });
 }
 function resume() {
   const s = store.get('game', null);
   if (!s) return false;
   token++;
   G = { opp: s.opp, target: s.target, home: s.home, colors: s.colors, score: s.score, turn: s.turn, board: s.board,
-    dice: null, played: [], seqs: [], phase: s.phase, over: s.over, tally: s.tally || { dbl: [0, 0], pips: [0, 0] } };
+    dice: null, played: [], seqs: [], phase: s.phase, over: s.over, tally: s.tally || { dbl: [0, 0], pips: [0, 0] }, rec: s.rec || null, replay: s.replay || null };
   layoutAll();
   const tk = token;
   if (s.over) { startGame(); return true; }
@@ -1495,6 +1513,7 @@ function matchEnd(w) {
   const happy = G.opp !== 'cpu' || w === 0;
   const title = G.opp === 'cpu' ? (w === 0 ? T('mYou') : T('mCpu')) : T('mP', nm[w].toUpperCase());
   const ta = G.tally || { dbl: [0, 0], pips: [0, 0] };
+  const canRematch = G.target === 1 && G.rec && G.rec.open;
   m.innerHTML = `<div class="box" style="padding:${18 * s}px ${34 * s}px ${22 * s}px">
     ${face(happy, 84 * s)}
     <div class="t" style="font-size:${24 * s}px;margin-top:${8 * s}px">${title}</div>
@@ -1502,6 +1521,7 @@ function matchEnd(w) {
     <div class="tal" style="font-size:${13 * s}px;margin-top:${10 * s}px;line-height:1.5">${T('doubles')} ${nm[0]} <b>${ta.dbl[0]}</b> · ${nm[1]} <b>${ta.dbl[1]}</b><br>${T('pipsRolled')} ${nm[0]} <b>${ta.pips[0]}</b> · ${nm[1]} <b>${ta.pips[1]}</b></div>
     <div style="display:flex;gap:${14 * s}px;justify-content:center;margin-top:${16 * s}px">
       <div class="mbig" id="again" style="width:${150 * s}px;height:${42 * s}px;font-size:${15 * s}px">${T('again')}</div>
+      ${canRematch ? `<div class="mbig" id="rematch" style="width:${150 * s}px;height:${42 * s}px;font-size:${15 * s}px">${T('rematch')}</div>` : ''}
       <div class="mbig" id="tomenu" style="width:${150 * s}px;height:${42 * s}px;font-size:${15 * s}px">${T('menu')}</div></div></div>`;
   // across the table (2 players on a tablet): the end-of-match window faces the winner
   if (across() && w === 1) m.querySelector('.box').style.transform = 'translate(-50%,-50%) rotate(180deg)';
@@ -1510,6 +1530,14 @@ function matchEnd(w) {
   if (happy) fireworks();
   $('#again').addEventListener('pointerdown', e => { e.preventDefault(); m.classList.remove('show'); stopFW(); settings = Object.assign(settings, { opp: G.opp, match: G.target }); newMatch(); });
   $('#tomenu').addEventListener('pointerdown', e => { e.preventDefault(); m.classList.remove('show'); stopFW(); G = null; showMenu(); });
+  // v1.4 rematch: same settings, each side gets the other side's dice from the game just played
+  const rb = $('#rematch');
+  if (rb) rb.addEventListener('pointerdown', e => {
+    e.preventDefault(); m.classList.remove('show'); stopFW();
+    const r = G.rec;
+    settings = Object.assign(settings, { opp: G.opp, match: G.target });
+    newMatch({ open: [r.open[1], r.open[0]], q: [r.rolls[1].map(d => d.slice()), r.rolls[0].map(d => d.slice())] });
+  });
 }
 // ---------- fireworks (next version, item 1) ----------
 // Shells rise with a glowing trail and burst in several styles: peony, chrysanthemum (sparkling trails),
@@ -1529,28 +1557,31 @@ function fireworks() {
   // [main colour, bright core colour]; gold, ivory and red come up most often
   const COL = {
     gold: ['#ffc83d', '#fff0b0'], ivory: ['#f6e7c8', '#ffffff'], red: ['#ff3b2f', '#ffb09a'],
-    rose: ['#ff5f9e', '#ffd0e2'], sky: ['#5cc8ff', '#d8f3ff'], green: ['#7dff6a', '#e0ffd6'], violet: ['#a77bff', '#e8ddff']
+    rose: ['#ff5f9e', '#ffd0e2'], sky: ['#5cc8ff', '#d8f3ff'], green: ['#7dff6a', '#e0ffd6'], violet: ['#a77bff', '#e8ddff'],
+    orange: ['#ff8a1f', '#ffd2a0'], aqua: ['#2ee6d6', '#c8fff8'], magenta: ['#ff3fd8', '#ffc6f4'], lime: ['#c6ff3a', '#f0ffc8'], blue: ['#4a7dff', '#cfdcff']
   };
-  const MAIN = ['gold', 'gold', 'ivory', 'red', 'red', 'gold', 'ivory', 'red', 'rose', 'sky', 'green', 'violet'];
+  // v1.4 (M 2026-12-26): more colourful, so the game's gold, ivory and red no longer dominate
+  const MAIN = ['gold', 'red', 'ivory', 'rose', 'sky', 'green', 'violet', 'orange', 'aqua', 'magenta', 'lime', 'blue', 'gold', 'red'];
   const shells = [], parts = [], flashes = [];
 
   // ---- launch schedule: about 2.5× the old show, then a short grand finale ----
+  // v1.4 (M 2026-12-26): a little more of everything: shells closer together, about 3 s longer, a bigger finale
   const plan = [];
   let t = 0;
-  while (t < 8.2) { plan.push(t); if (Math.random() < 0.3) plan.push(t + rnd(0.05, 0.2)); t += rnd(0.38, 0.62); }
-  for (let i = 0; i < 9; i++) plan.push(8.9 + i * 0.13 + rnd(0, 0.08));     // finale
+  while (t < 11.2) { plan.push(t); if (Math.random() < 0.38) plan.push(t + rnd(0.05, 0.2)); t += rnd(0.32, 0.52); }
+  for (let i = 0; i < 13; i++) plan.push(11.9 + i * 0.12 + rnd(0, 0.08));     // finale
   plan.sort((a, b) => a - b);
-  const finaleAt = 8.85;
+  const finaleAt = 11.85;
   let next = 0;
 
-  let firstDone = false;
+  let early = 5; // v1.4: the first five rockets start partway up their climb, so bursts begin at once and keep coming
   function launch(time) {
     const finale = time >= finaleAt;
     const sx = W * rnd(0.12, 0.88), apexY = H * (finale ? rnd(0.12, 0.34) : rnd(0.14, 0.44));
     let h = H + 10 - apexY, vy = -Math.sqrt(2 * G0 * h), y0 = H + 10;
     // M 2026-12-11: the very first rocket is already near the top of its climb when the window appears,
     // so it bursts within about half a second. Same speed as the others, it just starts higher up.
-    if (!firstDone) { firstDone = true; const tl = 0.45; vy = -G0 * tl; y0 = apexY + 0.5 * G0 * tl * tl; }
+    if (early > 0) { const tl = [0.2, 0.45, 0.6, 0.8, 1.0][5 - early]; early--; vy = -G0 * tl; y0 = apexY + 0.5 * G0 * tl * tl; }
     const styles = finale ? ['peony', 'chrys', 'willow', 'ring', 'glitter', 'willow'] : ['peony', 'peony', 'chrys', 'chrys', 'willow', 'ring', 'glitter'];
     shells.push({ x: sx, y: y0, vx: rnd(-18, 18) * S, vy, style: pick(styles), col: pick(MAIN), col2: pick(MAIN), size: finale ? 1.15 : rnd(0.85, 1.1) });
   }
@@ -1567,12 +1598,15 @@ function fireworks() {
         f(Math.cos(th) * r * sp, Math.sin(th) * r * sp - 8 * S);
       }
     };
+    const [e1, e2] = COL[s.col2];
+    const two = Math.random() < 0.55; // more colour: many bursts mix two colours
+    const cc = () => two && Math.random() < 0.5 ? { c1: e1, c2: e2 } : { c1, c2 };
     if (s.style === 'peony') {
-      sphere(120, 175 * S * k, (vx, vy) => P({ x: X, y: Y, vx, vy, drag: 1.6, life: rnd(1.3, 1.8), c1, c2, w: 2.1 }));
+      sphere(130, 175 * S * k, (vx, vy) => P(Object.assign({ x: X, y: Y, vx, vy, drag: 1.6, life: rnd(1.3, 1.8), w: 2.1 }, cc())));
       const [d1, d2] = COL[s.col2];             // a small inner core in a second colour
       sphere(30, 75 * S * k, (vx, vy) => P({ x: X, y: Y, vx, vy, drag: 1.8, life: rnd(0.9, 1.2), c1: d1, c2: d2, w: 1.8 }));
     } else if (s.style === 'chrys') {
-      sphere(105, 180 * S * k, (vx, vy) => P({ x: X, y: Y, vx, vy, drag: 1.5, life: rnd(1.5, 2.0), c1, c2, w: 1.9, spark: 1 }));
+      sphere(110, 180 * S * k, (vx, vy) => P(Object.assign({ x: X, y: Y, vx, vy, drag: 1.5, life: rnd(1.5, 2.0), w: 1.9, spark: 1 }, cc())));
     } else if (s.style === 'willow') {
       const g = COL.gold;
       sphere(85, 150 * S * k, (vx, vy) => P({ x: X, y: Y, vx, vy, drag: 2.1, life: rnd(2.6, 3.3), c1: g[0], c2: g[1], w: 1.7, spark: 2, grav: 0.55 }));
@@ -1581,7 +1615,7 @@ function fireworks() {
       for (let i = 0; i < n; i++) {
         const a = i / n * Math.PI * 2, ax = Math.cos(a), ay = Math.sin(a) * tilt;
         const vx = (ax * Math.cos(rot) - ay * Math.sin(rot)) * v, vy = (ax * Math.sin(rot) + ay * Math.cos(rot)) * v;
-        P({ x: X, y: Y, vx, vy, drag: 1.5, life: rnd(1.4, 1.7), c1, c2, w: 2.2 });
+        P(Object.assign({ x: X, y: Y, vx, vy, drag: 1.5, life: rnd(1.4, 1.7), w: 2.2 }, two && i % 2 ? { c1: e1, c2: e2 } : { c1, c2 }));
       }
       const [d1, d2] = COL[s.col2];
       sphere(20, 45 * S * k, (vx, vy) => P({ x: X, y: Y, vx, vy, drag: 1.8, life: rnd(0.9, 1.2), c1: d1, c2: d2, w: 1.8 }));
