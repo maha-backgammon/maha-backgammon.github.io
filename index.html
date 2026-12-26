@@ -716,9 +716,9 @@ function slot(loc, k, n) { // top-left x,y and whether "off" style
   if (loc[0] === 'P') {
     const P = +loc.slice(1), x = colLeft(P) + (L.pw - d) / 2;
     const avail = half - 6 * L.s;
-    // v1.4.1: never more than the phone's spacing (each checker covers about 29% of the one under it), so on
-    // tall iPad points the checkers overlap as on the phone instead of leaving gaps between them
-    const step = Math.min(n <= 6 ? Math.min((L.h5 - d) / 4, (avail - d) / 5) : (avail - d) / (n - 1), d * 0.71);
+    // v1.4.2 (M 2026-12-26): never a gap between checkers. On tall iPad points they just touch (6 about fill the
+    // point) and only overlap when there are too many to fit; on the phone they overlap as before
+    const step = Math.min(n <= 6 ? Math.min((L.h5 - d) / 4, (avail - d) / 5) : (avail - d) / (n - 1), d * 0.99);
     const y = P >= 13 ? iy + 2 * L.s + k * step : iy + ih - 2 * L.s - d - k * step;
     return { x, y, w: d, h: d };
   }
