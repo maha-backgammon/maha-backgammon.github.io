@@ -72,6 +72,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#1a0f08 url(data:image
   border-radius:12px;text-align:center;box-shadow:0 6px 18px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .2s;white-space:nowrap}
 #banner.show,#banner2.show{opacity:1;pointer-events:auto}
 #banner b,#banner2 b{color:#ffd65a}
+.pnum{position:absolute;z-index:60;pointer-events:none;background:rgba(28,14,5,.9);color:#ffd65a;font-weight:700;text-align:center;font-family:-apple-system,'Helvetica Neue',Arial,sans-serif;box-shadow:0 1px 3px rgba(0,0,0,.5)}
 .big{font-size:1.7em;line-height:1;vertical-align:-.1em}
 .lang{position:absolute;display:flex;z-index:2}
 .lang div{display:flex;align-items:center;justify-content:center;font-weight:700;color:#f3e2c2;background:linear-gradient(#6b3a1c,#4a230f);cursor:pointer}
@@ -638,7 +639,7 @@ function drawStatic() {
     const ban = el('div', '', b); ban.id = id;
     if (id === 'banner2') ban.className = 'bn2';
     Object.assign(ban.style, { fontSize: TXT.banner * L.s + 'px', padding: `${9 * L.s}px ${16 * L.s}px`, lineHeight: 1.35 });
-    ban.addEventListener('pointerdown', e => { e.stopPropagation(); if (bannerSkip) bannerSkip(); });
+    ban.addEventListener('pointerdown', e => { e.stopPropagation(); if (ban.dataset.hint) { clearHL(); sel = null; } if (bannerSkip) bannerSkip(); });
   }
   const rb = el('div', 'btn', b); rb.id = 'roll'; rb.textContent = T('roll');
   const rw = 76 * L.s, rh = 32 * L.s;
@@ -954,7 +955,7 @@ function markUsedDice() {
 let bannerSkip = null;
 // who: 0 or 1 = the message is for that player (faces them across the table), 'both' = shown to each player
 function banner(html, ms, who) {
-  const b = $('#banner'), b2 = $('#banner2'); b.innerHTML = html;
+  const b = $('#banner'), b2 = $('#banner2'); b.innerHTML = html; b.dataset.hint = '';
   b.style.top = '50%'; b.style.transform = '';
   if (across()) {
     if (who === undefined) who = G.turn;
@@ -1218,8 +1219,26 @@ function onHint() {
     const e = st[st.length - counts[a]]; if (e) e.classList.add('hint');
   }
   showHL(restMoves.map(m => locOf(p, m.to)).filter(l => l[0] !== 'b'));
-  banner(`${T('hintLbl')} <b>${notation(best)}</b>`, 2600);
+  showPointNums(p);
+  // v1.5 (M 2026-12-28): the hint (message and point numbers) stays until the next tap, with no timer
+  // a tap on the hint message itself closes the whole hint (ring and outlines too)
+  banner(`${T('hintLbl')} <b>${notation(best)}</b>`, 0).then(hidePointNums);
+  $('#banner').dataset.hint = '1';
 }
+// v1.5 (M 2026-12-28): while a hint shows, small point numbers (from the point of view of the player whose turn it is)
+// sit on the board's edge at each point, so the hint's notation is easy to read; they go away with the hint
+function showPointNums(p) {
+  hidePointNums();
+  const b = $('#board'), s = L.s, flip = across() && p === 1;
+  for (let P = 1; P <= 24; P++) {
+    const e = el('div', 'pnum', b); e.textContent = p === 0 ? P : 25 - P;
+    const top = P >= 13;
+    Object.assign(e.style, { left: colLeft(P) + L.pw / 2 + 'px', top: (top ? L.iy : L.iy + L.ih) + 'px',
+      fontSize: 12 * s + 'px', lineHeight: 16 * s + 'px', minWidth: 22 * s + 'px', padding: `0 ${3 * s}px`, borderRadius: 8 * s + 'px',
+      transform: 'translate(-50%,-50%)' + (flip ? ' rotate(180deg)' : '') });
+  }
+}
+function hidePointNums() { document.querySelectorAll('.pnum').forEach(e => e.remove()); }
 
 // ---------- turn flow ----------
 function newMatch(replay) {
